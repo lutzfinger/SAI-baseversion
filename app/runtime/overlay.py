@@ -166,6 +166,12 @@ def _place(src: Path, dst: Path, mode: Mode) -> None:
         shutil.copy2(src, dst, follow_symlinks=True)
 
 
+# Skill deploy audit log, appended to by deploy_claude_code (one row per
+# --apply: skill, version, approval tag, file hashes). Defined here so
+# PRESERVE_ON_CLEAN below can name it.
+DEPLOY_LOG_FILENAME = ".sai-deploy-log.jsonl"
+
+
 # Paths inside the runtime tree that --clean MUST NOT wipe.
 #
 # Background (2026-05-02): the runtime tree at ~/.sai-runtime mixes two
@@ -180,9 +186,14 @@ def _place(src: Path, dst: Path, mode: Mode) -> None:
 #      disagreements + audit history.
 #
 # Each entry is a path relative to --out. If it exists, it survives
-# --clean. The merge step still overwrites if the same relpath comes
-# from public/private (safe — those are source files anyway).
+# --clean. The merge step also skips a source file at the same relpath
+# (the runtime is authoritative for these paths; see merge()).
 PRESERVE_ON_CLEAN: tuple[str, ...] = (
+    # Skill deploy audit log. Skill-sync flows run `merge --clean` before
+    # every deploy, so without this entry each refresh wiped the whole
+    # deploy history and the log only ever held the latest row
+    # (#27 drop-don't-delete; #23 the per-deploy hash record).
+    DEPLOY_LOG_FILENAME,
     # Python virtual environment — created via `python -m venv .venv` +
     # `pip install -e .`. Wiping it forces a 30-60s rebuild on every
     # merge AND can fail (we hit a pip dep issue 2026-05-01).
@@ -535,7 +546,8 @@ def verify(runtime: Path) -> tuple[list[str], list[str], list[str]]:
 # shadows the anthropic-skills plugin install). Approval-gated: --apply
 # requires --approved-by <git-tag> that exists in the SAI repo.
 
-DEPLOY_LOG_FILENAME = ".sai-deploy-log.jsonl"
+# DEPLOY_LOG_FILENAME is defined above PRESERVE_ON_CLEAN (the log must
+# survive `merge --clean`).
 
 # Filenames/prefixes never shipped to claude_code (private eval data, #16a).
 _EVAL_FILENAMES = frozenset(
