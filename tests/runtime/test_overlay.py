@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from app.runtime.overlay import (
+    DEPLOY_LOG_FILENAME,
     MANIFEST_FILENAME,
     SCHEMA_VERSION,
     InputError,
@@ -215,6 +216,58 @@ def test_existing_out_with_clean_succeeds(
     r = merge(public=public, private=private, out=out_path, clean=True)
     assert not (out_path / "stale.txt").exists()
     assert r.file_count == 1
+
+
+_DEPLOY_LOG_ROW = (
+    json.dumps(
+        {
+            "ts": "2026-01-01T00:00:00Z",
+            "skill": "demo-skill",
+            "version": "0.1.0",
+            "target": "claude_code",
+            "approved_by": "sync_skills/demo-skill/v0.1.0",
+            "result": "ok",
+        }
+    )
+    + "\n"
+)
+
+
+# 15b
+def test_clean_preserves_deploy_log(make_tree: TreeBuilder, out_path: Path) -> None:
+    """The deploy audit log is runtime state: `merge --clean` must keep it
+    (#27 drop-don't-delete) while still wiping non-preserved leftovers."""
+    public = make_tree("pub", {"a.yaml": "a"})
+    private = make_tree("prv", {})
+    out_path.mkdir()
+    log = out_path / DEPLOY_LOG_FILENAME
+    log.write_text(_DEPLOY_LOG_ROW)
+    (out_path / "stale.txt").write_text("stale")
+
+    r = merge(public=public, private=private, out=out_path, clean=True)
+
+    assert log.is_file(), "merge --clean deleted the deploy log"
+    assert log.read_text() == _DEPLOY_LOG_ROW
+    assert not (out_path / "stale.txt").exists(), "clean did not run"
+    # Runtime state, not a source file: never listed in the manifest.
+    assert DEPLOY_LOG_FILENAME not in r.files
+
+
+# 15c
+def test_source_cannot_overwrite_deploy_log(
+    make_tree: TreeBuilder, out_path: Path
+) -> None:
+    """A deploy log that ends up in a source repo must not replace the
+    runtime history on merge (the runtime is authoritative for it)."""
+    public = make_tree("pub", {"a.yaml": "a", DEPLOY_LOG_FILENAME: "decoy\n"})
+    private = make_tree("prv", {})
+    out_path.mkdir()
+    log = out_path / DEPLOY_LOG_FILENAME
+    log.write_text(_DEPLOY_LOG_ROW)
+
+    merge(public=public, private=private, out=out_path, clean=True)
+
+    assert log.read_text() == _DEPLOY_LOG_ROW
 
 
 # 16
